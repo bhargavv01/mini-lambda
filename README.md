@@ -113,3 +113,9 @@ The pool is configured under `mini-lambda.pool` in the same file. These apply to
 | `queue-size` | 50 | most requests waiting for a container |
 | `idle-timeout` | 60s | how long an unused container is kept |
 | `reap-interval` | 5s | how often to look for unused containers |
+
+## Documentation
+
+- [docs/DESIGN.md](docs/DESIGN.md): architecture, decisions with their trade-offs, race conditions
+- [docs/INTERVIEW-PREP.md](docs/INTERVIEW-PREP.md): likely questions, with answers that point to the code
+- [docs/NEXT-STEPS.md](docs/NEXT-STEPS.md): benchmarking with [k6](benchmarks), deploying on EC2, features to add
