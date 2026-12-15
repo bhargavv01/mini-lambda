@@ -1,0 +1,4 @@
+# mvnw is a Unix shell script: it breaks on Linux if Git gives it Windows line endings.
+/mvnw text eol=lf
+*.cmd text eol=crlf
+*.py text eol=lf

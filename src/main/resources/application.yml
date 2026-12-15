@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: mini-lambda
+
+  datasource:
+    # ${NAME:default} = use the environment variable if it is set, otherwise the default.
+    # The defaults match docker-compose.yml.
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/minilambda}
+    username: ${DB_USERNAME:minilambda}
+    password: ${DB_PASSWORD:minilambda}
+
+  jpa:
+    hibernate:
+      # Flyway owns the schema. Hibernate only checks that the entities match the tables,
+      # so a mismatch fails at startup instead of at the first query.
+      ddl-auto: validate
+    # The default (true) keeps a database session open for the whole HTTP request.
+    # Invocations will wait on containers for seconds, and must not hold a connection meanwhile.
+    open-in-view: false
+
+  servlet:
+    multipart:
+      # Functions are single .py files, so a small limit is plenty. Larger uploads get a 413.
+      max-file-size: 1MB
+      max-request-size: 2MB
+
+  threads:
+    virtual:
+      # Each request runs on a virtual thread. Invocations spend their time waiting, and
+      # a waiting virtual thread does not occupy an operating system thread.
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+mini-lambda:
+  # Where uploaded code is stored. Relative paths start at the working directory.
+  code-dir: ${CODE_DIR:./data/functions}

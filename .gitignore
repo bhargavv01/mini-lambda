@@ -1,0 +1,12 @@
+# Maven build output
+target/
+
+# Uploaded function code (runtime data, not source)
+data/
+
+# Local configuration and editors
+.env
+.idea/
+*.iml
+.vscode/
+.claude/settings.local.json

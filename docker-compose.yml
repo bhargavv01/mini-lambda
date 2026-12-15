@@ -1,0 +1,24 @@
+# Local development database only. The Spring Boot app runs on the host, not in here.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: minilambda
+      POSTGRES_USER: minilambda
+      POSTGRES_PASSWORD: minilambda # local development only
+    ports:
+      # 5433 on the host because 5432 is often taken by a locally installed PostgreSQL.
+      # 127.0.0.1 means other machines on the network cannot connect.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      # A named volume keeps the data when the container is recreated.
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Lets `docker compose up --wait` return only once the database accepts connections.
+      test: ["CMD-SHELL", "pg_isready -U minilambda -d minilambda"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  postgres-data:
