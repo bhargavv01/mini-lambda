@@ -39,3 +39,11 @@ management:
 mini-lambda:
   # Where uploaded code is stored. Relative paths start at the working directory.
   code-dir: ${CODE_DIR:./data/functions}
+
+  container:
+    image: ${RUNTIME_IMAGE:mini-lambda-runtime}
+    cpus: 1.0
+    pids-limit: 64
+    # Starting the container and importing the user's code. The function's own timeoutMs
+    # only starts to count after this.
+    start-timeout: 10s

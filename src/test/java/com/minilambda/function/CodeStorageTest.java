@@ -27,7 +27,7 @@ class CodeStorageTest {
 
     @BeforeEach
     void setUp() {
-        storage = new CodeStorage(new MiniLambdaProperties(tempDir));
+        storage = new CodeStorage(new MiniLambdaProperties(tempDir, null));
     }
 
     @Test
