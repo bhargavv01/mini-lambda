@@ -9,9 +9,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
@@ -20,6 +17,9 @@ import java.util.List;
  * <p>{@link #invoke} is deliberately not {@code @Transactional}. A transaction would hold one of
  * the few database connections while the function runs, so a handful of slow functions could block
  * the whole platform.
+ *
+ * <p>Requests that are turned away with a 429 are not recorded, because the function never ran.
+ * Recording them would also mean the most database work exactly when there is too much load.
  */
 @Service
 public class InvocationService {
@@ -38,17 +38,10 @@ public class InvocationService {
 
     public InvocationResult invoke(String functionName, JsonNode event) {
         FunctionEntity function = functionService.get(functionName);
-
-        Instant startedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        // nanoTime is for measuring durations. The wall clock can jump when it is synchronised.
-        long start = System.nanoTime();
         // JsonNode.toString() writes compact JSON on a single line, as AgentConnection requires.
-        InvocationOutcome outcome = runner.run(function, event.toString());
-        long durationMs = Duration.ofNanos(System.nanoTime() - start).toMillis();
-
-        boolean coldStart = true; // always, until there is a pool
-        Long id = record(new InvocationEntity(function.getId(), startedAt, durationMs, coldStart, outcome));
-        return new InvocationResult(id, coldStart, outcome);
+        CompletedRun run = runner.run(function, event.toString());
+        Long id = record(new InvocationEntity(function.getId(), run));
+        return new InvocationResult(id, run.coldStart(), run.outcome());
     }
 
     public List<InvocationEntity> history(String functionName, int limit) {

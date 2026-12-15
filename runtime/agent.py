@@ -74,7 +74,11 @@ load_error = None
 
 
 def invoke(body):
-    """Calls the handler. Returns the response as JSON text: {result, logs, error}."""
+    """Calls the handler. Returns the response as JSON text: {result, logs, error, loaded}.
+
+    `loaded` is false if the user's code could not be imported. Such a container will never work,
+    so the platform must not keep it.
+    """
     result, error = "null", load_error
     if error is None:
         try:
@@ -85,7 +89,8 @@ def invoke(body):
         except BaseException as e:  # BaseException also covers sys.exit()
             error = describe(e)
     # `result` is already JSON, so it is inserted as it is rather than encoded twice.
-    return f'{{"result": {result}, "logs": {json.dumps(logs.take())}, "error": {json.dumps(error)}}}'
+    return (f'{{"result": {result}, "logs": {json.dumps(logs.take())}, "error": {json.dumps(error)}, '
+            f'"loaded": {json.dumps(load_error is None)}}}')
 
 
 class AgentRequestHandler(BaseHTTPRequestHandler):

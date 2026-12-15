@@ -3,9 +3,13 @@
 A self-hosted, single-machine serverless platform, like a small AWS Lambda. You upload a Python
 function and invoke it over HTTP, and the platform runs it in an isolated Docker container.
 
-**Status: milestone 2.** You can manage and invoke functions and see their history. Every invocation
-still starts a new container: the warm pool, scale-to-zero and concurrency limits come next.
-[docs/DESIGN.md](docs/DESIGN.md) has the architecture, the design decisions and what is planned.
+- **Warm starts:** containers are reused, so only the first call has to wait for one to start.
+- **Scale to zero:** containers that nobody uses are stopped.
+- **Limits:** a maximum number of containers per function, a bounded queue, and a 429 when that is full.
+- **Isolation:** no network, read-only file system, non-root user, and memory, CPU and process limits.
+- **History:** every invocation is recorded with its duration, status and logs.
+
+[docs/DESIGN.md](docs/DESIGN.md) explains the architecture and the reasons behind it.
 
 ## Architecture
 
@@ -14,7 +18,7 @@ flowchart LR
     Client -->|HTTP| App[Spring Boot app]
     App -->|metadata| DB[(PostgreSQL)]
     App -->|code files| Disk[(data/functions)]
-    App -->|docker exec| C[Function containers]
+    App -->|docker exec| C[Pool of function containers]
     Disk -->|read-only mount| C
 ```
 
@@ -29,7 +33,7 @@ Maven is not needed: the `mvnw` wrapper script downloads it.
 ## Run
 
 ```bash
-docker build -t mini-lambda-runtime runtime   # once, and again after changing runtime/
+docker build -t mini-lambda-runtime runtime   # once, and again whenever runtime/ has changed
 docker compose up -d --wait
 ./mvnw spring-boot:run
 ```
@@ -80,6 +84,9 @@ that time out and run out of memory.
 | `FUNCTION_ERROR`, `OUT_OF_MEMORY`, `CRASHED` | 502 |
 | `TIMEOUT` | 504 |
 | `PLATFORM_ERROR` | 500 |
+| not started, because the queue is full | 429, not recorded in the history |
+
+The response header `X-Cold-Start` tells whether a new container had to be started.
 
 Also available: Swagger UI at http://localhost:8080/swagger-ui.html and the health check at
 http://localhost:8080/actuator/health.
@@ -96,4 +103,13 @@ not need to be running.
 ## Configuration
 
 Set these environment variables to override the defaults in `src/main/resources/application.yml`:
-`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `CODE_DIR`, `RUNTIME_IMAGE`.
+`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `CODE_DIR`, `RUNTIME_IMAGE`, `INSTANCE`.
+
+The pool is configured under `mini-lambda.pool` in the same file. These apply to each function separately:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `max-concurrency` | 5 | most containers at the same time |
+| `queue-size` | 50 | most requests waiting for a container |
+| `idle-timeout` | 60s | how long an unused container is kept |
+| `reap-interval` | 5s | how often to look for unused containers |

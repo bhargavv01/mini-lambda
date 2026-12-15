@@ -49,15 +49,14 @@ public class InvocationEntity {
     protected InvocationEntity() {
     }
 
-    public InvocationEntity(Long functionId, Instant startedAt, long durationMs, boolean coldStart,
-                            InvocationOutcome outcome) {
+    public InvocationEntity(Long functionId, CompletedRun run) {
         this.functionId = functionId;
-        this.startedAt = startedAt;
-        this.durationMs = durationMs;
-        this.coldStart = coldStart;
-        this.status = outcome.status();
-        this.error = storable(outcome.error());
-        this.logs = storable(outcome.logs());
+        this.startedAt = run.startedAt();
+        this.durationMs = run.durationMs();
+        this.coldStart = run.coldStart();
+        this.status = run.outcome().status();
+        this.error = storable(run.outcome().error());
+        this.logs = storable(run.outcome().logs());
     }
 
     /**

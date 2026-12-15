@@ -30,6 +30,9 @@ public class AgentConnection implements AutoCloseable {
     /** Lines received. An empty Optional means "the stream was closed". */
     private final BlockingQueue<Optional<String>> lines = new LinkedBlockingQueue<>();
 
+    /** volatile, because docker-java's thread writes it and request threads read it. */
+    private volatile boolean open = true;
+
     /** The line being received. Output arrives in pieces that can end in the middle of a line. */
     private final ByteArrayOutputStream partialLine = new ByteArrayOutputStream();
 
@@ -65,6 +68,11 @@ public class AgentConnection implements AutoCloseable {
         return line.orElseThrow(() -> new ContainerCrashedException("The container stopped before it answered"));
     }
 
+    /** False once the container has stopped, for example because it crashed while it was idle. */
+    public boolean isOpen() {
+        return open;
+    }
+
     /** What docker-java sends to the container's stdin. */
     InputStream requestStream() {
         return requests;
@@ -87,6 +95,7 @@ public class AgentConnection implements AutoCloseable {
 
     /** Called by docker-java's thread when the stream ends, normally or with an error. */
     void onClosed() {
+        open = false;
         lines.add(Optional.empty());
     }
 

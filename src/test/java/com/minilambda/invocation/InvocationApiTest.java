@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.dockerjava.api.DockerClient;
 import com.minilambda.function.FunctionService;
+import com.minilambda.pool.PoolManager;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +17,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.images.builder.ImageFromDockerfile;
@@ -24,11 +25,16 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.IntFunction;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -46,7 +52,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers
 class InvocationApiTest {
 
-    /** A separate tag, so the tests ignore containers of an app running at the same time. */
     private static final String IMAGE = "mini-lambda-runtime:test";
 
     @Container
@@ -77,15 +82,141 @@ class InvocationApiTest {
     @Autowired
     ObjectMapper objectMapper;
 
-    @BeforeEach
-    void deleteAllFunctions() {
-        functionService.findAll().forEach(function -> functionService.delete(function.getName()));
-    }
+    @Autowired
+    PoolManager poolManager;
 
     /** Runs after every test, and so covers success, errors, timeouts and crashes. */
     @AfterEach
-    void noContainerIsLeftBehind() {
-        assertThat(docker.listContainersCmd().withShowAll(true).withAncestorFilter(List.of(IMAGE)).exec()).isEmpty();
+    void deletingAllFunctionsLeavesNoContainerBehind() {
+        functionService.findAll().forEach(function -> functionService.delete(function.getName()));
+        assertThat(containers()).isEmpty();
+    }
+
+    /** Ids of the containers that really exist, according to Docker. See the test application.yml for the label. */
+    private List<String> containers() {
+        return docker.listContainersCmd().withShowAll(true)
+                .withLabelFilter(Map.of("mini-lambda.instance", "test")).exec()
+                .stream().map(container -> container.getId()).toList();
+    }
+
+    /** The import runs once per container, so this id tells the containers apart. */
+    private static final String CONTAINER_ID_FUNCTION = """
+            import time, uuid
+            container = str(uuid.uuid4())
+
+            def handler(event):
+                time.sleep(event.get("sleep", 0))
+                return {"container": container, "echo": event.get("n")}
+            """;
+
+    @Test
+    void warmCallsReuseTheContainerAndSkipTheImport() throws Exception {
+        upload("warm", CONTAINER_ID_FUNCTION);
+
+        MockHttpServletResponse first = invoke("warm", "{}");
+        MockHttpServletResponse second = invoke("warm", "{}");
+
+        assertThat(first.getHeader("X-Cold-Start")).isEqualTo("true");
+        assertThat(second.getHeader("X-Cold-Start")).isEqualTo("false");
+        assertThat(json(second).get("container")).isEqualTo(json(first).get("container"));
+        assertThat(latestInvocation("warm").get("coldStart").asBoolean()).isFalse();
+        assertThat(containers()).hasSize(1);
+    }
+
+    /** The limit is 5 containers and 50 waiting requests, see the test application.yml. */
+    @Test
+    void fiftyParallelInvocationsShareAtMostFiveContainers() throws Exception {
+        upload("busy", CONTAINER_ID_FUNCTION);
+
+        List<MockHttpServletResponse> responses = invokeInParallel("busy", 50, i -> "{\"n\": " + i + "}");
+
+        Set<String> usedContainers = new HashSet<>();
+        for (int i = 0; i < 50; i++) {
+            assertThat(responses.get(i).getStatus()).isEqualTo(200);
+            assertThat(json(responses.get(i)).get("echo").asInt()).as("everybody gets their own result").isEqualTo(i);
+            usedContainers.add(json(responses.get(i)).get("container").asText());
+        }
+        long coldStarts = responses.stream().filter(r -> "true".equals(r.getHeader("X-Cold-Start"))).count();
+        assertThat(usedContainers).hasSizeBetween(1, 5);
+        assertThat(coldStarts).isEqualTo(usedContainers.size());
+        assertThat(containers()).hasSize(usedContainers.size());
+        assertThat(json(mockMvc.perform(get("/functions/busy/invocations?limit=100")).andReturn().getResponse())).hasSize(50);
+    }
+
+    @Test
+    void requestsBeyondTheQueueGet429() throws Exception {
+        upload("slow", CONTAINER_ID_FUNCTION);
+
+        // Slow enough that all 60 requests arrive before the first one is finished.
+        List<MockHttpServletResponse> responses = invokeInParallel("slow", 60, i -> "{\"sleep\": 1}");
+
+        assertThat(responses).filteredOn(r -> r.getStatus() == 200).hasSize(55);
+        assertThat(responses).filteredOn(r -> r.getStatus() == 429).hasSize(5);
+    }
+
+    @Test
+    void scalesToZeroAndBackUp() throws Exception {
+        upload("rare", CONTAINER_ID_FUNCTION);
+        invoke("rare", "{}");
+        assertThat(containers()).hasSize(1);
+
+        // The same as when the reaper finds a container that has been idle for long enough.
+        ReflectionTestUtils.invokeMethod(poolManager.poolOf(functionService.get("rare")), "stopIdle", Duration.ZERO);
+        assertThat(containers()).isEmpty();
+
+        MockHttpServletResponse response = invoke("rare", "{}");
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeader("X-Cold-Start")).isEqualTo("true");
+    }
+
+    @Test
+    void replacesTheContainerAfterATimeoutButNotAfterAnException() throws Exception {
+        upload("moody", """
+                import time
+
+                def handler(event):
+                    if event == "raise":
+                        raise ValueError("no")
+                    if event == "hang":
+                        time.sleep(60)
+                """, "1000", "128");
+
+        invoke("moody", "1");
+        assertThat(invoke("moody", "\"raise\"").getHeader("X-Cold-Start")).isEqualTo("false");
+        assertThat(invoke("moody", "2").getHeader("X-Cold-Start")).isEqualTo("false");
+        assertThat(invoke("moody", "\"hang\"").getStatus()).isEqualTo(504);
+        assertThat(containers()).isEmpty();
+        assertThat(invoke("moody", "3").getHeader("X-Cold-Start")).isEqualTo("true");
+    }
+
+    @Test
+    void replacesAContainerThatDiedWhileIdle() throws Exception {
+        upload("fragile", CONTAINER_ID_FUNCTION);
+        invoke("fragile", "{}");
+
+        docker.killContainerCmd(containers().getFirst()).exec();
+        Thread.sleep(500); // until the closed connection has been noticed
+
+        MockHttpServletResponse response = invoke("fragile", "{}");
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeader("X-Cold-Start")).isEqualTo("true");
+        assertThat(containers()).hasSize(1);
+    }
+
+    private List<MockHttpServletResponse> invokeInParallel(String name, int count, IntFunction<String> event)
+            throws Exception {
+        List<Future<MockHttpServletResponse>> futures = new ArrayList<>();
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < count; i++) {
+                String body = event.apply(i);
+                futures.add(executor.submit(() -> invoke(name, body)));
+            }
+        }
+        List<MockHttpServletResponse> responses = new ArrayList<>();
+        for (Future<MockHttpServletResponse> future : futures) {
+            responses.add(future.get());
+        }
+        return responses;
     }
 
     @Test
@@ -162,7 +293,7 @@ class InvocationApiTest {
         JsonNode invocation = latestInvocation("loop");
         assertThat(invocation.get("status").asText()).isEqualTo("TIMEOUT");
         assertThat(invocation.get("error").asText()).contains("500 ms");
-        // That the container is really gone is checked in noContainerIsLeftBehind().
+        assertThat(containers()).isEmpty();
     }
 
     @Test
@@ -292,21 +423,6 @@ class InvocationApiTest {
 
         upload("echo", "def handler(event): return event");
         assertThat(invoke("echo", "{broken").getStatus()).isEqualTo(400);
-    }
-
-    @Test
-    void parallelInvocationsDoNotMixUpTheirResults() throws Exception {
-        upload("square", "def handler(event): return event * event");
-        List<Future<String>> results = new ArrayList<>();
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (int i = 0; i < 8; i++) {
-                String event = String.valueOf(i);
-                results.add(executor.submit(() -> invoke("square", event).getContentAsString()));
-            }
-        }
-        for (int i = 0; i < 8; i++) {
-            assertThat(results.get(i).get()).isEqualTo(String.valueOf(i * i));
-        }
     }
 
     @Test

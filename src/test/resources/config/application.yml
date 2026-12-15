@@ -1,0 +1,11 @@
+# Spring Boot reads this in addition to the main application.yml, and it wins.
+mini-lambda:
+  container:
+    # Keeps the tests away from the containers of an application running at the same time.
+    instance: test
+  pool:
+    max-concurrency: 5
+    queue-size: 50
+    # Long, so that no container disappears in the middle of a test. Tests that need it shorter
+    # call the pool directly.
+    idle-timeout: 1h

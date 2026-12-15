@@ -3,6 +3,7 @@ package com.minilambda.common;
 import com.minilambda.function.FunctionAlreadyExistsException;
 import com.minilambda.function.FunctionNotFoundException;
 import com.minilambda.function.InvalidCodeFileException;
+import com.minilambda.pool.TooManyRequestsException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -41,6 +42,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler
     ProblemDetail handle(InvalidCodeFileException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    @ExceptionHandler
+    ProblemDetail handle(TooManyRequestsException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
     }
 
     /** Called when {@code @Valid} fails. Adds an "errors" object saying which fields are wrong. */

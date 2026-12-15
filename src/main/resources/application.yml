@@ -47,3 +47,12 @@ mini-lambda:
     # Starting the container and importing the user's code. The function's own timeoutMs
     # only starts to count after this.
     start-timeout: 10s
+    # Change this if you run two copies of the application on one machine.
+    instance: ${INSTANCE:default}
+
+  # Limits for each function separately.
+  pool:
+    max-concurrency: 5
+    queue-size: 50
+    idle-timeout: 60s
+    reap-interval: 5s

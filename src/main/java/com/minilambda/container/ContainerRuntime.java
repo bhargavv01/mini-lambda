@@ -7,6 +7,7 @@ import com.github.dockerjava.api.exception.ConflictException;
 import com.github.dockerjava.api.exception.DockerClientException;
 import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.model.Capability;
+import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.model.LogConfig;
@@ -21,16 +22,25 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The only class that talks to Docker. The rest of the code uses these four methods, so it can
- * be tested with a fake runtime and without Docker.
+ * The only class that talks to Docker. The rest of the code uses these methods, so it can be
+ * tested with a fake runtime and without Docker.
  */
 @Component
 public class ContainerRuntime {
 
     private static final Logger log = LoggerFactory.getLogger(ContainerRuntime.class);
+
+    // Labels are notes attached to a container. They let us find our own containers again:
+    // docker ps --filter label=mini-lambda.instance
+    private static final String INSTANCE_LABEL = "mini-lambda.instance";
+    private static final String RUN_LABEL = "mini-lambda.run";
+
+    /** Different every time the application starts. */
+    private final String runId = UUID.randomUUID().toString();
 
     private final DockerClient docker;
     private final MiniLambdaProperties.Container settings;
@@ -57,7 +67,7 @@ public class ContainerRuntime {
         try {
             return docker.createContainerCmd(settings.image())
                     .withEnv("HANDLER=" + handler)
-                    .withLabels(Map.of("mini-lambda", "function")) // to find them: docker ps --filter label=mini-lambda
+                    .withLabels(Map.of(INSTANCE_LABEL, settings.instance(), RUN_LABEL, runId))
                     .withHostConfig(isolation(codeDirectory, memoryMb))
                     .exec()
                     .getId();
@@ -162,8 +172,8 @@ public class ContainerRuntime {
     }
 
     /**
-     * Kills and deletes a container. Never throws: the invocation already has its outcome at
-     * this point, and a failed cleanup must not replace it.
+     * Kills and deletes a container. Never throws: the caller is done with the container, and
+     * a failed cleanup must not replace the result of an invocation.
      */
     public void remove(String containerId) {
         try {
@@ -173,6 +183,33 @@ public class ContainerRuntime {
             log.debug("Container {} was already gone", containerId);
         } catch (RuntimeException e) {
             log.warn("Could not remove container {}", containerId, e);
+        }
+    }
+
+    /** Containers left behind because the application was killed. Other running copies keep theirs. */
+    public void removeContainersOfEarlierRuns() {
+        removeAll(false);
+    }
+
+    public void removeContainersOfThisRun() {
+        removeAll(true);
+    }
+
+    private void removeAll(boolean ofThisRun) {
+        try {
+            List<Container> ours = docker.listContainersCmd()
+                    .withShowAll(true) // also those that are not running
+                    .withLabelFilter(Map.of(INSTANCE_LABEL, settings.instance()))
+                    .exec();
+            for (Container container : ours) {
+                if (runId.equals(container.getLabels().get(RUN_LABEL)) == ofThisRun) {
+                    log.info("Removing leftover container {}", container.getId());
+                    remove(container.getId());
+                }
+            }
+        } catch (RuntimeException e) {
+            // Without Docker the application can still start, and functions can still be managed.
+            log.warn("Could not look for leftover containers. Is Docker running?", e);
         }
     }
 }

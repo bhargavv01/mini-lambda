@@ -3,6 +3,7 @@ package com.minilambda;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 import java.util.TimeZone;
 
@@ -10,9 +11,11 @@ import java.util.TimeZone;
  * Entry point. {@code @SpringBootApplication} makes Spring scan this package and its
  * sub-packages for components (controllers, services, ...) and create one instance (bean) of each.
  * {@code @ConfigurationPropertiesScan} does the same for {@link MiniLambdaProperties}.
+ * {@code @EnableScheduling} switches on {@code @Scheduled} methods, see Reaper.
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan
+@EnableScheduling
 public class MiniLambdaApplication {
 
     public static void main(String[] args) {

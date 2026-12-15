@@ -1,5 +1,6 @@
 package com.minilambda.function;
 
+import com.minilambda.pool.PoolManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -32,11 +33,13 @@ public class FunctionService {
 
     private final FunctionRepository repository;
     private final CodeStorage codeStorage;
+    private final PoolManager poolManager;
 
     // Constructor injection: Spring sees the parameters and passes in the matching beans.
-    public FunctionService(FunctionRepository repository, CodeStorage codeStorage) {
+    public FunctionService(FunctionRepository repository, CodeStorage codeStorage, PoolManager poolManager) {
         this.repository = repository;
         this.codeStorage = codeStorage;
+        this.poolManager = poolManager;
     }
 
     public FunctionEntity create(CreateFunctionRequest request) {
@@ -70,6 +73,9 @@ public class FunctionService {
         if (repository.deleteRowById(function.getId()) == 0) {
             throw new FunctionNotFoundException(name);
         }
+        // After the row, so that no new request can find the function and start a container again.
+        // Before the files, because the containers have them mounted.
+        poolManager.closePool(function.getId());
         deleteCode(function.getCodeId());
     }
 

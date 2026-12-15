@@ -1,6 +1,6 @@
 package com.minilambda.function;
 
-import com.minilambda.MiniLambdaProperties;
+import com.minilambda.TestProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,7 +27,7 @@ class CodeStorageTest {
 
     @BeforeEach
     void setUp() {
-        storage = new CodeStorage(new MiniLambdaProperties(tempDir, null));
+        storage = new CodeStorage(TestProperties.with(tempDir, 1, 0));
     }
 
     @Test
